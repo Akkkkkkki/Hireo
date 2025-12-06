@@ -1,0 +1,7 @@
+{
+  "name": "Hireo",
+  "description": "The intelligent interview preparation platform. Deep research, tailored questions, and flashcard-style practice simulations.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
