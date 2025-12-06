@@ -1,18 +1,19 @@
 import React, { useState, useRef } from 'react';
 import { evaluateAnswer, generateHolisticFeedback } from '../services/gemini';
 import { Question, UserContext, Answer, HolisticFeedback } from '../types';
-import { Mic, Square, ChevronRight, MessageSquare, Save, Play, Loader2, Settings, ArrowRight, Activity, CheckCircle2 } from 'lucide-react';
+import { Mic, Square, ChevronRight, MessageSquare, Save, Play, Loader2, Settings, ArrowRight, Activity, CheckCircle2, ChevronLeft, ArrowLeft } from 'lucide-react';
 
 interface PracticeSessionProps {
   userContext: UserContext;
   questions: Question[];
   updateQuestionNote: (id: string, note: string) => void;
+  onSaveAnswer: (answer: Answer) => void;
 }
 
 type SessionMode = 'SETUP' | 'ACTIVE' | 'SUMMARY';
 type PracticeType = 'DEEP_DIVE' | 'MOCK_INTERVIEW';
 
-const PracticeSession: React.FC<PracticeSessionProps> = ({ userContext, questions, updateQuestionNote }) => {
+const PracticeSession: React.FC<PracticeSessionProps> = ({ userContext, questions, updateQuestionNote, onSaveAnswer }) => {
   // Session State
   const [sessionMode, setSessionMode] = useState<SessionMode>('SETUP');
   const [practiceType, setPracticeType] = useState<PracticeType>('DEEP_DIVE');
@@ -92,8 +93,12 @@ const PracticeSession: React.FC<PracticeSessionProps> = ({ userContext, question
             audioBase64: base64Audio,
             feedback: result.feedback,
             score: result.score,
-            improvedExample: result.improvedExample
+            improvedExample: result.improvedExample,
+            timestamp: Date.now()
         };
+
+        // Persist to App History
+        onSaveAnswer(newAnswer);
 
         // If Deep Dive, show feedback immediately
         if (practiceType === 'DEEP_DIVE') {
@@ -102,12 +107,12 @@ const PracticeSession: React.FC<PracticeSessionProps> = ({ userContext, question
                 feedback: result.feedback,
                 improved: result.improvedExample
              });
-        } else {
-            // Mock Interview: Auto-advance logic could go here, or manual 'Next'
-            // For now, we save it and user clicks Next
-        }
+        } 
 
-        setAnswers(prev => [...prev.filter(a => a.questionId !== activeQuestion.id), newAnswer]);
+        setAnswers(prev => {
+            const existing = prev.filter(a => a.questionId !== activeQuestion.id);
+            return [...existing, newAnswer];
+        });
 
       } catch (e) {
         console.error(e);
@@ -129,6 +134,14 @@ const PracticeSession: React.FC<PracticeSessionProps> = ({ userContext, question
     } else {
         finishSession();
     }
+  };
+
+  const handlePrev = () => {
+     if (currentIndex > 0) {
+         setCurrentIndex(prev => prev - 1);
+         setNote('');
+         setCurrentFeedback(null);
+     }
   };
 
   const finishSession = async () => {
@@ -188,16 +201,22 @@ const PracticeSession: React.FC<PracticeSessionProps> = ({ userContext, question
 
   if (sessionMode === 'SUMMARY') {
       return (
-          <div className="max-w-4xl mx-auto p-6 animate-in fade-in">
-              <h2 className="text-3xl font-bold text-slate-900 mb-6">Session Summary</h2>
+          <div className="max-w-5xl mx-auto p-6 animate-in fade-in pb-20">
+              <div className="flex items-center justify-between mb-8">
+                  <h2 className="text-3xl font-bold text-slate-900">Session Summary</h2>
+                  <button onClick={() => setSessionMode('SETUP')} className="px-6 py-2 bg-slate-900 text-white rounded-lg hover:bg-slate-800 transition-colors">
+                      Start New Session
+                  </button>
+              </div>
               
-              {holisticReport ? (
-                  <div className="space-y-6">
+              {/* Holistic Report if Mock Mode */}
+              {holisticReport && (
+                  <div className="mb-10 animate-in slide-in-from-bottom-4">
                       <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
                           <div className="flex justify-between items-start mb-6">
                               <div>
-                                  <h3 className="text-xl font-bold text-slate-900">Performance Report</h3>
-                                  <p className="text-slate-500">Holistic analysis of {answers.length} answers.</p>
+                                  <h3 className="text-xl font-bold text-slate-900">Holistic Performance Report</h3>
+                                  <p className="text-slate-500">Analysis across {answers.length} answers.</p>
                               </div>
                               <div className={`px-4 py-2 rounded-full font-bold text-lg ${
                                   holisticReport.hiringDecision === 'Strong Hire' ? 'bg-emerald-100 text-emerald-700' :
@@ -233,15 +252,48 @@ const PracticeSession: React.FC<PracticeSessionProps> = ({ userContext, question
                           </div>
                       </div>
                   </div>
-              ) : (
-                  <div className="text-center py-12">
-                      <p className="text-slate-500">Practice session complete. Review your individual answers in the Question Bank notes.</p>
-                  </div>
               )}
-              
-              <button onClick={() => setSessionMode('SETUP')} className="mt-8 px-6 py-3 bg-slate-900 text-white rounded-lg hover:bg-slate-800 transition-colors">
-                  Start New Session
-              </button>
+
+              {/* Individual Question Review */}
+              <div>
+                  <h3 className="text-xl font-bold text-slate-900 mb-4">Question Breakdown</h3>
+                  {answers.length === 0 ? (
+                       <div className="text-center py-12 bg-white rounded-xl border border-slate-200">
+                          <p className="text-slate-500">No questions were answered in this session.</p>
+                      </div>
+                  ) : (
+                      <div className="space-y-4">
+                          {answers.map((ans, idx) => (
+                              <div key={idx} className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row gap-6">
+                                  <div className="flex-1">
+                                      <div className="flex items-center gap-2 mb-2">
+                                          <span className="bg-slate-100 text-slate-600 text-xs font-bold px-2 py-1 rounded uppercase">Question {idx + 1}</span>
+                                      </div>
+                                      <h4 className="font-bold text-slate-900 mb-3">{ans.questionText}</h4>
+                                      <div className="space-y-3">
+                                          <div>
+                                              <span className="text-xs font-bold text-slate-500 uppercase">Feedback</span>
+                                              <p className="text-sm text-slate-700 mt-1">{ans.feedback}</p>
+                                          </div>
+                                          <div className="bg-indigo-50 p-3 rounded-lg border border-indigo-100">
+                                              <span className="text-xs font-bold text-indigo-800 uppercase flex items-center gap-1"><Play className="w-3 h-3" /> Improved Phrasing</span>
+                                              <p className="text-sm text-indigo-900 italic mt-1">"{ans.improvedExample}"</p>
+                                          </div>
+                                      </div>
+                                  </div>
+                                  <div className="shrink-0 flex flex-col items-center justify-center p-4 bg-slate-50 rounded-lg min-w-[100px]">
+                                      <div className={`text-3xl font-bold mb-1 ${
+                                          (ans.score || 0) >= 8 ? 'text-emerald-600' : (ans.score || 0) >= 5 ? 'text-amber-600' : 'text-rose-600'
+                                      }`}>
+                                          {ans.score}/10
+                                      </div>
+                                      <span className="text-xs font-bold text-slate-400 uppercase">Score</span>
+                                  </div>
+                              </div>
+                          ))}
+                      </div>
+                  )}
+              </div>
           </div>
       )
   }
@@ -342,6 +394,16 @@ const PracticeSession: React.FC<PracticeSessionProps> = ({ userContext, question
       <div className="bg-slate-50 p-4 border-t border-slate-200 shrink-0">
          <div className="flex items-center gap-4 max-w-3xl mx-auto">
              
+             {/* Back Button */}
+             <button 
+                onClick={handlePrev}
+                disabled={currentIndex === 0 || isRecording}
+                className="p-3 rounded-full hover:bg-slate-200 text-slate-500 disabled:opacity-30 disabled:hover:bg-transparent"
+                title="Previous Question"
+             >
+                 <ArrowLeft className="w-5 h-5" />
+             </button>
+
              {/* Note Input */}
              <div className="flex-1 relative">
                  <MessageSquare className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
@@ -376,7 +438,8 @@ const PracticeSession: React.FC<PracticeSessionProps> = ({ userContext, question
              {/* Next Button */}
              <button 
                 onClick={handleNext}
-                className="flex items-center gap-2 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg shadow-sm transition-colors"
+                disabled={isRecording}
+                className="flex items-center gap-2 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg shadow-sm transition-colors disabled:opacity-50"
              >
                 {currentIndex === selectedQuestions.length - 1 ? 'Finish' : 'Next'} 
                 <ArrowRight className="w-4 h-4" />

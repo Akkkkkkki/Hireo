@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AppView, DashboardTab, UserContext, Question, Application, DeepResearchData } from './types';
+import { AppView, DashboardTab, UserContext, Question, Application, DeepResearchData, Answer } from './types';
 import Onboarding from './components/Onboarding';
 import Research from './components/Research';
 import Preparation from './components/Preparation';
@@ -64,6 +64,21 @@ function App() {
     updateQuestions(updatedQs);
   };
 
+  const handleSaveAnswer = (answer: Answer) => {
+    if (!currentAppId) return;
+    setApplications(prev => prev.map(app => {
+        if (app.id !== currentAppId) return app;
+        return {
+            ...app,
+            questions: app.questions.map(q => {
+                if (q.id !== answer.questionId) return q;
+                // Keep last 3 answers, newest first
+                const newHistory = [answer, ...(q.answerHistory || [])].slice(0, 3);
+                return { ...q, answerHistory: newHistory };
+            })
+        };
+    }));
+  };
 
   if (view === AppView.ONBOARDING) {
     return <Onboarding 
@@ -184,7 +199,8 @@ function App() {
                 <PracticeSession 
                     userContext={currentApp.context} 
                     questions={currentApp.questions} 
-                    updateQuestionNote={updateQuestionNote} 
+                    updateQuestionNote={updateQuestionNote}
+                    onSaveAnswer={handleSaveAnswer}
                 />
             )}
         </div>

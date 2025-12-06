@@ -44,15 +44,17 @@ export interface Question {
   userNotes?: string;
   source?: 'AI-Generated' | 'Web-Sourced';
   rationale?: string; // Why this was generated (e.g. "Based on CV gap")
+  answerHistory?: Answer[]; // Store last 3 answers
 }
 
 export interface Answer {
   questionId: string;
   questionText: string;
-  audioBase64?: string; // Optional if we just simulate for now, but good to have
+  audioBase64?: string;
   feedback?: string;
   score?: number;
   improvedExample?: string;
+  timestamp: number;
 }
 
 export interface HolisticFeedback {
