@@ -1,5 +1,5 @@
 import { GoogleGenAI, Type } from "@google/genai";
-import { DeepResearchData, Question, UserContext, Application } from "../types";
+import { DeepResearchData, Question, UserContext, Application, Answer, HolisticFeedback } from "../types";
 
 const apiKey = process.env.API_KEY;
 const ai = new GoogleGenAI({ apiKey });
@@ -18,7 +18,6 @@ function fileToGenerativePart(base64Data: string, mimeType: string) {
 export const performDeepResearch = async (context: UserContext): Promise<DeepResearchData> => {
   const { company, role, resumeText, jobDescription } = context;
   
-  // 1. Search Grounding - Explicitly looking for interview experiences
   const searchPrompt = `
     Research the interview process for ${role} at ${company}.
     
@@ -45,7 +44,6 @@ export const performDeepResearch = async (context: UserContext): Promise<DeepRes
     .map((c: any) => ({ title: c.web.title, url: c.web.uri }))
     .slice(0, 5);
 
-  // 2. Structured Analysis
   const analysisPrompt = `
     You are a senior headhunter. Analyze the gathered search data and the candidate's resume.
     
@@ -53,7 +51,7 @@ export const performDeepResearch = async (context: UserContext): Promise<DeepRes
     Web Search Data: ${rawSearchData}
 
     Tasks:
-    1. Extract a list of REAL interview questions mentioned in the web search data (if any).
+    1. Extract a list of REAL interview questions mentioned in the web search data.
     2. Define the interview stages clearly.
     3. Create a bulleted profile of the "Ideal Candidate" vs "This Candidate".
     
@@ -115,25 +113,25 @@ export const generateTailoredQuestions = async (
     ? `Generate only '${filters.type}' questions.`
     : "Generate a mix of Behavioral, Technical, Situational, and Cultural questions.";
 
-  // We feed the "real world questions" found in research back into the prompt to inspire the model
   const realQuestionsContext = researchData?.realWorldQuestions?.length 
-    ? `Known questions asked at this company: ${JSON.stringify(researchData.realWorldQuestions)}. Use these as inspiration or include them if relevant.`
+    ? `Known questions asked at this company: ${JSON.stringify(researchData.realWorldQuestions)}`
     : "";
 
   const prompt = `
     Generate ${count} interview questions for a ${context.experienceLevel} ${context.role} at ${context.company}.
     
-    Context:
-    - Job Description: "${context.jobDescription.slice(0, 300)}..."
-    - Resume Analysis: Look for gaps or pivots in: "${context.resumeText.slice(0, 500)}..."
-    - ${realQuestionsContext}
+    CRITICAL CONTEXT SOURCES:
+    1. Job Description: "${context.jobDescription.slice(0, 300)}..."
+    2. Resume: "${context.resumeText.slice(0, 1000)}..."
+    3. Real-World Data: ${realQuestionsContext}
     
     Instructions:
     1. ${focusPrompt}
     2. ${typePrompt}
-    3. IMPORTANT: KEEP THE 'text' CONCISE. It should be the actual question spoken by the interviewer (1-2 sentences max). 
-    4. If the question requires setup (e.g. "Imagine you are designing..."), put that in 'situationalContext', NOT in 'text'.
-    5. 'assessmentCriteria' must be a list of specific things the interviewer checks for.
+    3. INTEGRATE CONTEXT: 
+       - If a question is generated because of a resume gap, pivot, or specific skill, mention it in 'rationale'.
+       - If a question is from the Real-World Data, mark 'source' as 'Web-Sourced' and mention the likely forum in 'rationale'.
+    4. KEEP THE 'text' CONCISE (1-2 sentences). Put context in 'situationalContext'.
   `;
 
   const response = await ai.models.generateContent({
@@ -150,9 +148,10 @@ export const generateTailoredQuestions = async (
             stage: { type: Type.STRING },
             category: { type: Type.STRING, enum: ['Behavioral', 'Technical', 'Situational', 'Cultural', 'Resume-Based'] },
             difficulty: { type: Type.STRING, enum: ['Easy', 'Medium', 'Hard'] },
-            text: { type: Type.STRING, description: "The direct question, short and punchy." },
-            situationalContext: { type: Type.STRING, description: "Optional background info or scenario setup." },
+            text: { type: Type.STRING },
+            situationalContext: { type: Type.STRING },
             assessmentCriteria: { type: Type.ARRAY, items: { type: Type.STRING } },
+            rationale: { type: Type.STRING, description: "Why this question was generated (e.g. 'Found on Glassdoor', 'Probing resume gap')." },
           }
         }
       }
@@ -160,14 +159,23 @@ export const generateTailoredQuestions = async (
   });
 
   const questions = JSON.parse(response.text);
-  return questions.map((q: any, i: number) => ({
-    ...q, 
-    id: `gen-${Date.now()}-${i}`,
-    source: researchData?.realWorldQuestions?.some(rq => rq.includes(q.text)) ? 'Web-Sourced' : 'AI-Generated'
-  }));
+  
+  // Post-process to ensure source is correctly flagged if the model missed it but rationale implies it
+  return questions.map((q: any, i: number) => {
+    const isWeb = q.rationale?.toLowerCase().includes('glassdoor') || 
+                  q.rationale?.toLowerCase().includes('reddit') || 
+                  q.rationale?.toLowerCase().includes('blind') ||
+                  researchData?.realWorldQuestions?.some(rq => rq.includes(q.text));
+                  
+    return {
+      ...q, 
+      id: `gen-${Date.now()}-${i}`,
+      source: isWeb ? 'Web-Sourced' : 'AI-Generated'
+    };
+  });
 };
 
-// --- Feedback on Answer ---
+// --- Single Answer Evaluation ---
 export const evaluateAnswer = async (question: Question, audioBase64: string): Promise<{
     feedback: string;
     score: number;
@@ -192,6 +200,40 @@ export const evaluateAnswer = async (question: Question, audioBase64: string): P
           feedback: { type: Type.STRING },
           score: { type: Type.INTEGER },
           improvedExample: { type: Type.STRING },
+        }
+      }
+    }
+  });
+
+  return JSON.parse(response.text);
+};
+
+// --- Holistic Session Feedback ---
+export const generateHolisticFeedback = async (answers: Answer[]): Promise<HolisticFeedback> => {
+  const summary = answers.map(a => `Q: ${a.questionText}\nScore: ${a.score}\nFeedback: ${a.feedback}`).join('\n---\n');
+  
+  const prompt = `
+    You are a Hiring Manager. You just conducted a mock interview.
+    Here is the summary of the questions asked and the feedback generated for each answer:
+    
+    ${summary}
+    
+    Generate a holistic report card for this candidate.
+  `;
+
+  const response = await ai.models.generateContent({
+    model: "gemini-2.5-flash",
+    contents: prompt,
+    config: {
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          summary: { type: Type.STRING },
+          strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+          weaknesses: { type: Type.ARRAY, items: { type: Type.STRING } },
+          overallScore: { type: Type.INTEGER, description: "Average score out of 10" },
+          hiringDecision: { type: Type.STRING, enum: ['Strong Hire', 'Hire', 'Leaning No', 'No Hire'] },
         }
       }
     }

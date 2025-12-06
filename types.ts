@@ -5,7 +5,7 @@ export interface UserContext {
   company: string;
   experienceLevel: string;
   resumeText: string;
-  jobDescription: string; // Added back
+  jobDescription: string;
 }
 
 export interface Application {
@@ -29,8 +29,8 @@ export interface DeepResearchData {
   roleInsights: string;
   interviewProcess: InterviewStage[];
   recentNews: { title: string; url: string }[];
-  candidateProfileAnalysis: string[]; // Changed to array for bullets
-  realWorldQuestions: string[]; // New: Questions found via search
+  candidateProfileAnalysis: string[];
+  realWorldQuestions: string[];
 }
 
 export interface Question {
@@ -39,10 +39,28 @@ export interface Question {
   category: 'Behavioral' | 'Technical' | 'Situational' | 'Cultural' | 'Resume-Based';
   difficulty: 'Easy' | 'Medium' | 'Hard';
   text: string;
-  situationalContext?: string; // New: Separated context from question
-  assessmentCriteria: string[]; // Changed to array for bullets
+  situationalContext?: string;
+  assessmentCriteria: string[];
   userNotes?: string;
-  source?: 'AI-Generated' | 'Web-Sourced'; // To indicate if it came from Glassdoor/Web
+  source?: 'AI-Generated' | 'Web-Sourced';
+  rationale?: string; // Why this was generated (e.g. "Based on CV gap")
+}
+
+export interface Answer {
+  questionId: string;
+  questionText: string;
+  audioBase64?: string; // Optional if we just simulate for now, but good to have
+  feedback?: string;
+  score?: number;
+  improvedExample?: string;
+}
+
+export interface HolisticFeedback {
+  summary: string;
+  strengths: string[];
+  weaknesses: string[];
+  overallScore: number;
+  hiringDecision: 'Strong Hire' | 'Hire' | 'Leaning No' | 'No Hire';
 }
 
 export enum AppView {
