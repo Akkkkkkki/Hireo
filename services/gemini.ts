@@ -1,10 +1,10 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, Type, Modality } from "@google/genai";
 import { DeepResearchData, Question, UserContext, Application, Answer, HolisticFeedback } from "../types";
 
 const apiKey = process.env.API_KEY;
 const ai = new GoogleGenAI({ apiKey });
 
-// --- Helper for Audio Encoding ---
+// --- Helper for Audio Encoding/Decoding ---
 function fileToGenerativePart(base64Data: string, mimeType: string) {
   return {
     inlineData: {
@@ -14,18 +14,52 @@ function fileToGenerativePart(base64Data: string, mimeType: string) {
   };
 }
 
-// --- Deep Research (Simulated Scraping) ---
+// --- Text to Speech (TTS) ---
+export const generateSpeech = async (text: string): Promise<string> => {
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash-preview-tts",
+      contents: { parts: [{ text }] },
+      config: {
+        responseModalities: [Modality.AUDIO],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: 'Kore' }, // Professional tone
+          },
+        },
+      },
+    });
+
+    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!base64Audio) throw new Error("No audio generated");
+    
+    // Return base64 string directly to be used in Audio source
+    return `data:audio/wav;base64,${base64Audio}`;
+  } catch (error) {
+    console.error("TTS generation failed:", error);
+    return "";
+  }
+};
+
+// --- Deep Research (Simulated Scraping + Gap Analysis) ---
 export const performDeepResearch = async (context: UserContext): Promise<DeepResearchData> => {
   const { company, role, resumeText, jobDescription } = context;
   
+  // 1. Gather External Info - TARGETED SEARCH
   const searchPrompt = `
     Research the interview process for ${role} at ${company}.
     
-    CRITICAL SEARCH TASKS:
-    1. Search for "interview experiences", "questions asked", and "hiring process" on sites like Glassdoor, Reddit, Blind, and LinkedIn for this specific role/company.
-    2. Find the company's core values.
-    3. Look for recent news impacting their hiring.
-    4. Analyze the Job Description Context: "${jobDescription.slice(0, 200)}..."
+    CRITICAL SOURCE TARGETS:
+    - TeamBlind (Blind)
+    - Glassdoor (Interview section)
+    - Reddit (r/csmajors, r/experienceddevs, r/cscareerquestions)
+    - 1point3acres (if accessible)
+    - Levels.fyi
+    
+    TASK:
+    1. Find specific, real-world questions recently asked.
+    2. Identify the specific interview loops (e.g. "2 Leetcode Mediums", "System Design (Twitter Clone)").
+    3. Find company values.
   `;
 
   const searchResponse = await ai.models.generateContent({
@@ -44,17 +78,19 @@ export const performDeepResearch = async (context: UserContext): Promise<DeepRes
     .map((c: any) => ({ title: c.web.title, url: c.web.uri }))
     .slice(0, 5);
 
+  // 2. Analyze Internal Fit (Resume vs JD) + Structure External Data
   const analysisPrompt = `
-    You are a senior headhunter. Analyze the gathered search data and the candidate's resume.
+    You are a senior headhunter. 
     
-    Candidate Resume: "${resumeText.slice(0, 500)}..."
-    Web Search Data: ${rawSearchData}
+    INPUTS:
+    1. Job Description: "${jobDescription.slice(0, 800)}..."
+    2. Candidate Resume: "${resumeText.slice(0, 800)}..."
+    3. Web Search Data about Company: ${rawSearchData}
 
-    Tasks:
-    1. Extract a list of REAL interview questions mentioned in the web search data.
-    2. Define the interview stages clearly.
-    3. Create a bulleted profile of the "Ideal Candidate" vs "This Candidate".
-    
+    Perform two tasks:
+    Task A: Structure the web search data (Process, Values, Questions).
+    Task B: Perform a Gap Analysis (Resume vs JD).
+
     Output JSON.
   `;
 
@@ -66,6 +102,7 @@ export const performDeepResearch = async (context: UserContext): Promise<DeepRes
       responseSchema: {
         type: Type.OBJECT,
         properties: {
+          // Task A Fields
           companySummary: { type: Type.STRING },
           coreValues: { type: Type.ARRAY, items: { type: Type.STRING } },
           industryAnalysis: { type: Type.STRING },
@@ -81,8 +118,29 @@ export const performDeepResearch = async (context: UserContext): Promise<DeepRes
               }
             }
           },
-          candidateProfileAnalysis: { type: Type.ARRAY, items: { type: Type.STRING }, description: "List of bullet points analyzing fit." },
-          realWorldQuestions: { type: Type.ARRAY, items: { type: Type.STRING }, description: "Actual questions found in the search text." }
+          candidateProfileAnalysis: { type: Type.ARRAY, items: { type: Type.STRING } },
+          realWorldQuestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+          
+          // Task B Fields (Gap Analysis)
+          gapAnalysis: {
+            type: Type.OBJECT,
+            properties: {
+                matchScore: { type: Type.INTEGER, description: "0 to 100 integer representing fit" },
+                keyStrengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+                missingKeywords: { type: Type.ARRAY, items: { type: Type.STRING }, description: "Specific skills/terms in JD missing from Resume" },
+                resumeGaps: { type: Type.ARRAY, items: { type: Type.STRING }, description: "Potential red flags or experience gaps" },
+                strategicPivots: {
+                    type: Type.ARRAY,
+                    items: {
+                        type: Type.OBJECT,
+                        properties: {
+                            gap: { type: Type.STRING },
+                            advice: { type: Type.STRING, description: "How to explain this gap in an interview" }
+                        }
+                    }
+                }
+            }
+          }
         }
       }
     }
@@ -105,33 +163,31 @@ export const generateTailoredQuestions = async (
   
   const { context, researchData } = app;
 
+  const realQuestionsContext = researchData?.realWorldQuestions?.length 
+    ? `PRIORITIZE these real-world questions found online: ${JSON.stringify(researchData.realWorldQuestions)}` 
+    : "";
+
   const focusPrompt = filters?.stage 
     ? `Focus specifically on the '${filters.stage}' stage.` 
-    : "Generate a holistic set covering all interview stages found in the research.";
+    : "Generate a holistic set covering all interview stages.";
     
   const typePrompt = filters?.type
     ? `Generate only '${filters.type}' questions.`
     : "Generate a mix of Behavioral, Technical, Situational, and Cultural questions.";
 
-  const realQuestionsContext = researchData?.realWorldQuestions?.length 
-    ? `Known questions asked at this company: ${JSON.stringify(researchData.realWorldQuestions)}`
-    : "";
-
   const prompt = `
     Generate ${count} interview questions for a ${context.experienceLevel} ${context.role} at ${context.company}.
     
-    CRITICAL CONTEXT SOURCES:
-    1. Job Description: "${context.jobDescription.slice(0, 300)}..."
-    2. Resume: "${context.resumeText.slice(0, 1000)}..."
-    3. Real-World Data: ${realQuestionsContext}
+    Inputs:
+    - Job Description: "${context.jobDescription.slice(0, 300)}..."
+    - Resume: "${context.resumeText.slice(0, 1000)}..."
+    - Real World Questions: ${realQuestionsContext}
     
     Instructions:
     1. ${focusPrompt}
     2. ${typePrompt}
-    3. INTEGRATE CONTEXT: 
-       - If a question is generated because of a resume gap, pivot, or specific skill, mention it in 'rationale'.
-       - If a question is from the Real-World Data, mark 'source' as 'Web-Sourced' and mention the likely forum in 'rationale'.
-    4. KEEP THE 'text' CONCISE (1-2 sentences). Put context in 'situationalContext'.
+    3. If you use a question from the Real World list, mark source as 'Web-Sourced'.
+    4. KEEP THE 'text' CONCISE.
   `;
 
   const response = await ai.models.generateContent({
@@ -151,7 +207,8 @@ export const generateTailoredQuestions = async (
             text: { type: Type.STRING },
             situationalContext: { type: Type.STRING },
             assessmentCriteria: { type: Type.ARRAY, items: { type: Type.STRING } },
-            rationale: { type: Type.STRING, description: "Why this question was generated (e.g. 'Found on Glassdoor', 'Probing resume gap')." },
+            rationale: { type: Type.STRING },
+            source: { type: Type.STRING, enum: ['AI-Generated', 'Web-Sourced'] }
           }
         }
       }
@@ -160,27 +217,14 @@ export const generateTailoredQuestions = async (
 
   const questions = JSON.parse(response.text);
   
-  // Post-process to ensure source is correctly flagged if the model missed it but rationale implies it
-  return questions.map((q: any, i: number) => {
-    const isWeb = q.rationale?.toLowerCase().includes('glassdoor') || 
-                  q.rationale?.toLowerCase().includes('reddit') || 
-                  q.rationale?.toLowerCase().includes('blind') ||
-                  researchData?.realWorldQuestions?.some(rq => rq.includes(q.text));
-                  
-    return {
+  return questions.map((q: any, i: number) => ({
       ...q, 
       id: `gen-${Date.now()}-${i}`,
-      source: isWeb ? 'Web-Sourced' : 'AI-Generated'
-    };
-  });
+  }));
 };
 
-// --- Single Answer Evaluation ---
-export const evaluateAnswer = async (question: Question, audioBase64: string): Promise<{
-    feedback: string;
-    score: number;
-    improvedExample: string;
-}> => {
+// --- Single Answer Evaluation (Detailed) ---
+export const evaluateAnswer = async (question: Question, audioBase64: string): Promise<Answer> => {
   
   const base64Data = audioBase64.split(',')[1] || audioBase64;
 
@@ -188,7 +232,15 @@ export const evaluateAnswer = async (question: Question, audioBase64: string): P
     model: "gemini-2.5-flash",
     contents: {
       parts: [
-        { text: `Evaluate this candidate's audio answer to: "${question.text}"\nContext: ${question.situationalContext || 'N/A'}\nCriteria: ${question.assessmentCriteria.join(', ')}\n\nProvide constructive feedback, a score out of 10, and a better phrasing.` },
+        { text: `Evaluate this candidate's audio answer to: "${question.text}"
+          Context: ${question.situationalContext || 'N/A'}
+          Criteria: ${question.assessmentCriteria.join(', ')}
+          
+          TASK:
+          1. Evaluate adherence to STAR method (if behavioral).
+          2. Score Clarity, Relevance, Structure, Completeness (0-100).
+          3. Provide 3 key bullet points for improvement.` 
+        },
         fileToGenerativePart(base64Data, "audio/wav")
       ]
     },
@@ -197,15 +249,36 @@ export const evaluateAnswer = async (question: Question, audioBase64: string): P
       responseSchema: {
         type: Type.OBJECT,
         properties: {
-          feedback: { type: Type.STRING },
-          score: { type: Type.INTEGER },
+          feedback: { type: Type.STRING, description: "Main summary feedback" },
+          score: { type: Type.INTEGER, description: "Overall 0-10" },
           improvedExample: { type: Type.STRING },
+          keyTakeaways: { type: Type.ARRAY, items: { type: Type.STRING } },
+          metrics: {
+            type: Type.OBJECT,
+            properties: {
+                clarity: { type: Type.INTEGER },
+                relevance: { type: Type.INTEGER },
+                structure: { type: Type.INTEGER },
+                completeness: { type: Type.INTEGER }
+            }
+          }
         }
       }
     }
   });
 
-  return JSON.parse(response.text);
+  const analysis = JSON.parse(response.text);
+  
+  return {
+      questionId: question.id,
+      questionText: question.text,
+      timestamp: Date.now(),
+      feedback: analysis.feedback,
+      score: analysis.score,
+      improvedExample: analysis.improvedExample,
+      metrics: analysis.metrics,
+      keyTakeaways: analysis.keyTakeaways
+  };
 };
 
 // --- Holistic Session Feedback ---

@@ -22,6 +22,14 @@ export interface InterviewStage {
   focusArea: string;
 }
 
+export interface GapAnalysis {
+  matchScore: number;
+  keyStrengths: string[];
+  missingKeywords: string[];
+  resumeGaps: string[];
+  strategicPivots: { gap: string; advice: string }[];
+}
+
 export interface DeepResearchData {
   companySummary: string;
   coreValues: string[];
@@ -31,6 +39,7 @@ export interface DeepResearchData {
   recentNews: { title: string; url: string }[];
   candidateProfileAnalysis: string[];
   realWorldQuestions: string[];
+  gapAnalysis?: GapAnalysis;
 }
 
 export interface Question {
@@ -43,8 +52,16 @@ export interface Question {
   assessmentCriteria: string[];
   userNotes?: string;
   source?: 'AI-Generated' | 'Web-Sourced';
-  rationale?: string; // Why this was generated (e.g. "Based on CV gap")
-  answerHistory?: Answer[]; // Store last 3 answers
+  rationale?: string; 
+  answerHistory?: Answer[]; 
+  audioSrc?: string; // For TTS playback
+}
+
+export interface FeedbackMetrics {
+  clarity: number;
+  relevance: number;
+  structure: number; // STAR method adherence, etc.
+  completeness: number;
 }
 
 export interface Answer {
@@ -55,6 +72,10 @@ export interface Answer {
   score?: number;
   improvedExample?: string;
   timestamp: number;
+  // New Fields
+  metrics?: FeedbackMetrics;
+  keyTakeaways?: string[]; // Bullet points
+  durationSeconds?: number; // How long they spoke
 }
 
 export interface HolisticFeedback {
@@ -74,4 +95,5 @@ export enum DashboardTab {
   RESEARCH = 'RESEARCH',
   QUESTIONS = 'QUESTIONS',
   PRACTICE = 'PRACTICE',
+  LIVE_SIM = 'LIVE_SIM',
 }
